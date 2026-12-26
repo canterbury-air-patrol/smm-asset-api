@@ -886,6 +886,25 @@ START_TEST (test_token_get)
 }
 END_TEST
 
+START_TEST (test_token_errors)
+{
+    const long status[] = { 400, 401, 403, 500 };
+    const smm_error_code expected[] = { SMM_ERROR_INVALID_ARG, SMM_ERROR_AUTH, SMM_ERROR_PERMISSION, SMM_ERROR_SERVER };
+    struct capture_request_server_s srv = { .status = status[_i], .body = "{}" };
+    pthread_t thread;
+    smm_connection conn = token_fixture (&srv, &thread);
+    smm_asset asset = smm_asset_from_id (conn, 42);
+    ck_assert (!smm_asset_report_position (asset, -43, 172, 35, 270, 3));
+    check_token_request (&srv, thread);
+    ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), expected[_i]);
+    ck_assert_int_eq (smm_connection_get_last_error (conn, NULL, 0), SMM_ERROR_NONE);
+    ck_assert_int_eq (smm_asset_connection_get_state (conn),
+                      status[_i] == 401 ? SMM_CONNECTION_AUTHENTICATION_FAILURE : SMM_CONNECTION_NEW);
+    smm_asset_destroy (asset);
+    smm_connection_close (conn);
+}
+END_TEST
+
 START_TEST (test_token_redirect)
 {
     struct capture_request_server_s srv = { .status = 302, .body = "" };
@@ -2995,6 +3014,7 @@ smm_suite (void)
     tcase_add_test (tc_conn, test_token_validation);
     tcase_add_test (tc_conn, test_token_get);
     tcase_add_test (tc_conn, test_token_redirect);
+    tcase_add_loop_test (tc_conn, test_token_errors, 0, 4);
     tcase_add_test (tc_conn, test_curl_timeout_constants);
     tcase_add_test (tc_conn, test_httpcode_is_redirect);
     tcase_add_test (tc_conn, test_httpcode_is_not_redirect);

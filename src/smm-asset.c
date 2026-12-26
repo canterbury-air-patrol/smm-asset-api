@@ -701,6 +701,29 @@ smm_parse_assets (smm_connection connection, const char *data, size_t len, smm_a
     return res;
 }
 
+/* Session errors retain their historical classification. Token clients can
+ * distinguish expired credentials from a refused operation without relying
+ * on the wording of a server error message. */
+static smm_error_code
+http_error (smm_connection conn, long status)
+{
+    if (conn && conn->token)
+    {
+        switch (status)
+        {
+            case HTTP_BAD_REQUEST:
+                return SMM_ERROR_INVALID_ARG;
+            case HTTP_UNAUTHORIZED:
+                return SMM_ERROR_AUTH;
+            case HTTP_FORBIDDEN:
+                return SMM_ERROR_PERMISSION;
+            default:
+                break;
+        }
+    }
+    return SMM_ERROR_SERVER;
+}
+
 bool
 smm_asset_get_assets (smm_connection connection, smm_assets *assets, size_t *assets_count)
 {
@@ -725,7 +748,8 @@ smm_asset_get_assets (smm_connection connection, smm_assets *assets, size_t *ass
     }
     if (!(res->success && res->httpcode == HTTP_SUCCESS))
     {
-        smm_connection_set_error (connection, SMM_ERROR_SERVER, "unexpected HTTP %ld from /assets/", res->httpcode);
+        smm_connection_set_error (connection, http_error (connection, res->httpcode),
+                                  "unexpected HTTP %ld from /assets/", res->httpcode);
         smm_curl_res_free (res);
         free (buf.data);
         return false;
@@ -1102,7 +1126,8 @@ smm_asset_report_position (smm_asset asset, double latitude, double longitude, i
     }
     if (!(res->success && res->httpcode == HTTP_SUCCESS))
     {
-        smm_asset_set_error (asset, SMM_ERROR_SERVER, "unexpected HTTP %ld from position report", res->httpcode);
+        smm_asset_set_error (asset, http_error (asset->conn, res->httpcode), "unexpected HTTP %ld from position report",
+                             res->httpcode);
         smm_curl_res_free (res);
         free (buf.data);
         return false;
@@ -1378,7 +1403,8 @@ smm_search_get_waypoints (smm_search search, smm_waypoints *waypoints, size_t *w
     }
     else if (!(res->success && res->httpcode == HTTP_SUCCESS))
     {
-        smm_search_set_error (search, SMM_ERROR_SERVER, "unexpected HTTP %ld fetching waypoints", res->httpcode);
+        smm_search_set_error (search, http_error (search->conn, res->httpcode),
+                              "unexpected HTTP %ld fetching waypoints", res->httpcode);
         smm_curl_res_free (res);
         free (buf.data);
         return false;
@@ -1441,7 +1467,8 @@ smm_search_action (smm_search search, const char *action)
     }
     if (!(res->success && res->httpcode == HTTP_SUCCESS))
     {
-        smm_search_set_error (search, SMM_ERROR_SERVER, "unexpected HTTP %ld from %s action", res->httpcode, action);
+        smm_search_set_error (search, http_error (search->conn, res->httpcode), "unexpected HTTP %ld from %s action",
+                              res->httpcode, action);
         smm_curl_res_free (res);
         free (buf.data);
         return false;
@@ -1590,7 +1617,8 @@ smm_search_from_response (smm_asset asset, long httpcode, const char *content_ty
     }
     if (httpcode != HTTP_SUCCESS)
     {
-        smm_asset_set_error (asset, SMM_ERROR_SERVER, "unexpected HTTP %ld fetching closest search", httpcode);
+        smm_asset_set_error (asset, http_error (asset->conn, httpcode), "unexpected HTTP %ld fetching closest search",
+                             httpcode);
         return NULL;
     }
     if (!smm_content_type_is_json (content_type))

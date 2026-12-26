@@ -62,6 +62,7 @@ typedef enum
     SMM_ERROR_PARSE,       /*!< JSON or HTML parse failure */
     SMM_ERROR_INVALID_ARG, /*!< Invalid argument (e.g. NULL pointer) */
     SMM_ERROR_SERVER,      /*!< Server returned an unexpected HTTP status */
+    SMM_ERROR_PERMISSION,  /*!< Token lacks access or the operation is forbidden */
 } smm_error_code;
 
 /**
