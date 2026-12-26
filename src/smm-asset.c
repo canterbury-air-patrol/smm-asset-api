@@ -724,6 +724,95 @@ http_error (smm_connection conn, long status)
     return SMM_ERROR_SERVER;
 }
 
+static bool
+token_resource_id (const json_t *value, long long *id)
+{
+    if (json_is_null (value))
+    {
+        *id = 0;
+        return true;
+    }
+    *id = json_integer_value (value);
+    return *id > 0;
+}
+
+static bool
+parse_token_info (const struct buffer_s *buf, smm_token_info *info)
+{
+    json_t *root = buf->data ? json_loadb (buf->data, buf->bytes, JSON_REJECT_DUPLICATES, NULL) : NULL;
+    if (!root)
+    {
+        return false;
+    }
+    const char *scope = json_string_value (json_object_get (root, "scope_type"));
+    const json_t *expiry = json_object_get (root, "expires");
+    const char *expires = json_is_null (expiry) ? "" : json_string_value (expiry);
+    const json_t *read_flag = json_object_get (root, "can_read");
+    const json_t *write_flag = json_object_get (root, "can_write");
+    const json_t *admin_flag = json_object_get (root, "can_admin");
+    smm_token_info grant = { 0 };
+    bool valid = scope && *scope && strlen (scope) < sizeof (grant.scope_type) && expires
+                 && strlen (expires) < sizeof (grant.expires) && (*expires || json_is_null (expiry))
+                 && json_is_boolean (read_flag) && json_is_boolean (write_flag) && json_is_boolean (admin_flag)
+                 && token_resource_id (json_object_get (root, "asset_id"), &grant.asset_id)
+                 && token_resource_id (json_object_get (root, "mission_id"), &grant.mission_id)
+                 && token_resource_id (json_object_get (root, "organization_id"), &grant.organization_id);
+    if (valid)
+    {
+        snprintf (grant.scope_type, sizeof (grant.scope_type), "%s", scope);
+        snprintf (grant.expires, sizeof (grant.expires), "%s", expires);
+        grant.can_read = json_is_true (read_flag);
+        grant.can_write = json_is_true (write_flag);
+        grant.can_admin = json_is_true (admin_flag);
+        *info = grant;
+    }
+    json_decref (root);
+    return valid;
+}
+
+bool
+smm_connection_get_token_info (smm_connection connection, smm_token_info *info)
+{
+    if (info)
+    {
+        *info = (smm_token_info){ 0 };
+    }
+    if (!connection)
+    {
+        return false;
+    }
+    if (!connection->token || !info)
+    {
+        smm_connection_set_error (connection, SMM_ERROR_INVALID_ARG, "token connection and output required");
+        return false;
+    }
+
+    smm_connection_clear_error (connection);
+    struct buffer_s buf = { NULL, 0 };
+    struct smm_curl_res_s *res = smm_connection_curl_retrieve_url (connection, "/tokens/current/", NULL, &buf, true);
+    bool ok = false;
+    if (!res)
+    {
+        smm_connection_set_error (connection, SMM_ERROR_NETWORK, "network failure inspecting token");
+    }
+    else if (!res->success || res->httpcode != HTTP_SUCCESS)
+    {
+        smm_connection_set_error (connection, http_error (connection, res->httpcode),
+                                  "unexpected HTTP %ld from /tokens/current/", res->httpcode);
+    }
+    else if (!parse_token_info (&buf, info))
+    {
+        smm_connection_set_error (connection, SMM_ERROR_PARSE, "invalid /tokens/current/ response");
+    }
+    else
+    {
+        ok = true;
+    }
+    smm_curl_res_free (res);
+    free (buf.data);
+    return ok;
+}
+
 bool
 smm_asset_get_assets (smm_connection connection, smm_assets *assets, size_t *assets_count)
 {

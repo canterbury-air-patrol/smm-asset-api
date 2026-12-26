@@ -886,6 +886,34 @@ START_TEST (test_token_get)
 }
 END_TEST
 
+START_TEST (test_token_info)
+{
+    const char *body[]
+        = { "{\"scope_type\":\"asset\",\"asset_id\":42,\"mission_id\":null,\"organization_id\":null,"
+            "\"can_read\":false,\"can_write\":true,\"can_admin\":false,\"expires\":\"2030-01-01T00:00:00+00:00\"}",
+            "{\"scope_type\":\"all_assets\",\"asset_id\":null,\"mission_id\":null,\"organization_id\":7,"
+            "\"can_read\":true,\"can_write\":false,\"can_admin\":false,\"expires\":null}",
+            "{\"scope_type\":\"asset\",\"asset_id\":42}", "{}" };
+    struct capture_request_server_s srv = { .status = _i == 3 ? 401 : 200, .body = body[_i] };
+    pthread_t thread;
+    smm_connection conn = token_fixture (&srv, &thread);
+    smm_token_info info = { .asset_id = 100 };
+    ck_assert_int_eq (smm_connection_get_token_info (conn, &info), _i < 2);
+    check_token_request (&srv, thread);
+    ck_assert_ptr_nonnull (strstr (srv.request, "GET /tokens/current/ "));
+    ck_assert_int_eq (info.asset_id, _i == 0 ? 42 : 0);
+    ck_assert_int_eq (info.organization_id, _i == 1 ? 7 : 0);
+    ck_assert_int_eq (info.can_write, _i == 0);
+    ck_assert_int_eq (info.can_read, _i == 1);
+    ck_assert_str_eq (info.scope_type, _i == 0 ? "asset" : _i == 1 ? "all_assets" : "");
+    ck_assert_str_eq (info.expires, _i == 0 ? "2030-01-01T00:00:00+00:00" : "");
+    ck_assert_int_eq (smm_connection_get_last_error (conn, NULL, 0), _i == 3   ? SMM_ERROR_AUTH
+                                                                     : _i == 2 ? SMM_ERROR_PARSE
+                                                                               : SMM_ERROR_NONE);
+    smm_connection_close (conn);
+}
+END_TEST
+
 START_TEST (test_token_errors)
 {
     const long status[] = { 400, 401, 403, 500 };
@@ -3014,6 +3042,7 @@ smm_suite (void)
     tcase_add_test (tc_conn, test_token_validation);
     tcase_add_test (tc_conn, test_token_get);
     tcase_add_test (tc_conn, test_token_redirect);
+    tcase_add_loop_test (tc_conn, test_token_info, 0, 4);
     tcase_add_loop_test (tc_conn, test_token_errors, 0, 4);
     tcase_add_test (tc_conn, test_curl_timeout_constants);
     tcase_add_test (tc_conn, test_httpcode_is_redirect);

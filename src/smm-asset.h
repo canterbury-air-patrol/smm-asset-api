@@ -212,6 +212,25 @@ smm_connection smm_asset_connect (const char *host, const char *user, const char
  */
 smm_connection smm_asset_connect_token (const char *host, const char *token);
 
+/** Snapshot of the server grant. Absent IDs are zero and an empty ISO 8601
+ * expiry string means no expiry. Actual access also depends on assignments
+ * and the current permissions of the token owner. */
+typedef struct
+{
+    char scope_type[32];
+    long long organization_id;
+    long long mission_id;
+    long long asset_id;
+    bool can_read;
+    bool can_write;
+    bool can_admin;
+    char expires[64];
+} smm_token_info;
+
+/** Inspect a token, including a write-only token, via GET /tokens/current/.
+ * On failure returns false, clears *info and records a connection error. */
+bool smm_connection_get_token_info (smm_connection connection, smm_token_info *info);
+
 /**
  * Check the state of a connection
  *
@@ -481,7 +500,7 @@ void smm_waypoints_free (smm_waypoints waypoints, size_t waypoints_count);
 /**
  * Retrieve the most recent error recorded on a connection.
  *
- * Only reflects errors from connection-level operations: login and
+ * Only reflects errors from connection-level operations: login, token inspection and
  * smm_asset_get_assets.  Asset-level and search-level errors are
  * stored on the respective asset or search object; use
  * smm_asset_get_last_error() and smm_search_get_last_error() instead.
