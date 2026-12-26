@@ -25,7 +25,8 @@ until $COMPOSE ps smm | grep -q "healthy"; do
 done
 
 echo "Provisioning test data..."
-$COMPOSE exec -T smm /code/venv/bin/python manage.py shell <<EOF
+$COMPOSE exec -T -e SMM_TEST_TOKEN smm /code/venv/bin/python manage.py shell <<EOF
+import os
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
 from assets.models import Asset, AssetType
@@ -53,6 +54,19 @@ if mission is None:
     mission = Mission.objects.create(mission_name='Integration Test Mission', creator=user)
 MissionUser.objects.get_or_create(mission=mission, user=user, defaults={'creator': user, 'permissions_admin': True})
 MissionAsset.objects.get_or_create(mission=mission, asset=asset, removed=None, defaults={'creator': user})
+
+# Optional fixture for token-capable SMM images. Use only a disposable test
+# secret shared with the tester, never a credential from a real deployment.
+if raw := os.environ.get('SMM_TEST_TOKEN'):
+    import hashlib
+    from mission.models import AssetCommand
+    from tokens.models import APIToken, TOKEN_PREFIX_LENGTH
+    APIToken.objects.update_or_create(
+        key=hashlib.sha256(raw.encode()).hexdigest(),
+        defaults=dict(prefix=raw[:TOKEN_PREFIX_LENGTH], owner=user, name='Tracker fixture',
+                      scope_type='asset', asset=asset, can_read=False, can_write=True))
+    AssetCommand.objects.create(asset=asset, mission=mission, issued_by=user,
+                                command='CIR', reason='Integration test')
 
 # A sector search for the asset's type, centred on the position the
 # integration test reports from, so the get_search -> waypoints -> accept ->

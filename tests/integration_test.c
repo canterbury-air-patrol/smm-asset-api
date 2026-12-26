@@ -5,6 +5,42 @@
 #include <stdlib.h>
 #include <string.h>
 
+static bool
+test_tracker (const char *host, const char *token)
+{
+    smm_connection conn = smm_asset_connect_token (host, token);
+    smm_token_info info;
+    smm_asset asset = NULL;
+    smm_assets assets = NULL;
+    size_t count = 0;
+    bool ok = false;
+    if (!smm_connection_get_token_info (conn, &info) || strcmp (info.scope_type, "asset") != 0 || info.asset_id <= 0
+        || !info.can_write || info.can_read || info.can_admin)
+    {
+        fprintf (stderr, "Expected a write-only asset token\n");
+        goto out;
+    }
+    if (smm_asset_get_assets (conn, &assets, &count)
+        || smm_connection_get_last_error (conn, NULL, 0) != SMM_ERROR_PERMISSION)
+    {
+        fprintf (stderr, "Expected asset listing to be forbidden\n");
+        goto out;
+    }
+    asset = smm_asset_from_id (conn, info.asset_id);
+    if (!smm_asset_report_position (asset, -43.5123, 172.6123, 37, 91, 3)
+        || smm_asset_last_command (asset) != SMM_COMMAND_CIRCLE)
+    {
+        fprintf (stderr, "Expected Circle in response to tracker position\n");
+        goto out;
+    }
+    ok = true;
+out:
+    smm_asset_destroy (asset);
+    smm_asset_free_assets (assets, count);
+    smm_connection_close (conn);
+    return ok;
+}
+
 int
 main (void)
 {
@@ -27,6 +63,12 @@ main (void)
     pass = getenv ("SMM_PASS");
     if (!pass)
         pass = "testpass";
+
+    const char *token = getenv ("SMM_TEST_TOKEN");
+    if (token && *token && !test_tracker (host, token))
+    {
+        return 1;
+    }
 
     smm_asset_debugging_set (true);
     printf ("Connecting to SMM at %s...\n", host);

@@ -1,6 +1,6 @@
 services:
   smm:
-    image: canterburyairpatrol/search-management-map:latest
+    image: ${SMM_IMAGE:-canterburyairpatrol/search-management-map:latest}
     environment:
       - DB_HOST=db
       - DB_USER=smm
@@ -13,7 +13,7 @@ services:
       # listening for TLS, so the healthcheck and the test both fail. Disable it.
       - SECURE_SSL=False
       - SECRET_KEY=test-secret-key
-      - ALLOWED_HOSTS=localhost,smm
+      - ALLOWED_HOSTS=localhost,smm,127.0.0.1
     depends_on:
       db:
         condition: service_healthy
@@ -25,11 +25,13 @@ services:
       start_period: 10s
 
   tester:
+    network_mode: service:smm
     build:
       context: ..
       dockerfile: tests/Dockerfile.tester
     environment:
-      - SMM_HOST=http://smm:8080
+      - SMM_HOST=http://127.0.0.1:8080
+      - SMM_TEST_TOKEN
       - SMM_USER=testuser
       - SMM_PASS=testpass
     depends_on:
