@@ -110,6 +110,23 @@ START_TEST (test_csrf_extraction_valueless_then_valid)
 }
 END_TEST
 
+START_TEST (test_asset_from_id)
+{
+    smm_connection conn = smm_asset_connect ("https://example.org", "user", "pass");
+    ck_assert_ptr_null (smm_asset_from_id (NULL, 42));
+    ck_assert_ptr_null (smm_asset_from_id (conn, 0));
+    ck_assert_ptr_null (smm_asset_from_id (conn, -1));
+    smm_asset asset = smm_asset_from_id (conn, 42);
+    ck_assert_ptr_nonnull (asset);
+    smm_connection_close (conn);
+    ck_assert_int_eq (asset->asset_id, 42);
+    ck_assert_ptr_null (smm_asset_name (asset));
+    ck_assert_ptr_null (smm_asset_type (asset));
+    ck_assert_int_eq (smm_asset_connection_get_state (asset->conn), SMM_CONNECTION_NEW);
+    smm_asset_destroy (asset);
+}
+END_TEST
+
 START_TEST (test_assets_parsing)
 {
     const char *json = "{\"assets\": [{\"id\": 1, \"type_id\": 2, \"name\": \"Asset 1\", \"type_name\": \"Type "
@@ -454,7 +471,7 @@ START_TEST (test_goto_then_malformed_goto_clears_position)
     ck_assert_int_eq (smm_asset_last_goto_pos (asset, &lat, &lon), false);
     ck_assert_int_eq (smm_asset_last_command (asset), SMM_COMMAND_UNKNOWN);
 
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -588,7 +605,7 @@ START_TEST (test_search_from_response_404_is_clean_no_search)
     smm_search search = smm_search_from_response (asset, 404, "text/plain", body, strlen (body));
     ck_assert_ptr_null (search);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_NONE);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -601,7 +618,7 @@ START_TEST (test_search_from_response_non_json_200_sets_protocol)
     smm_search search = smm_search_from_response (asset, 200, "text/html", body, strlen (body));
     ck_assert_ptr_null (search);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_PROTOCOL);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -614,7 +631,7 @@ START_TEST (test_search_from_response_invalid_json_sets_parse)
     smm_search search = smm_search_from_response (asset, 200, "application/json", body, strlen (body));
     ck_assert_ptr_null (search);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_PARSE);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -627,7 +644,7 @@ START_TEST (test_search_from_response_missing_object_url_sets_protocol)
     smm_search search = smm_search_from_response (asset, 200, "application/json", body, strlen (body));
     ck_assert_ptr_null (search);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_PROTOCOL);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -641,7 +658,7 @@ START_TEST (test_search_from_response_unsafe_object_url_sets_protocol)
     smm_search search = smm_search_from_response (asset, 200, "application/json", body, strlen (body));
     ck_assert_ptr_null (search);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_PROTOCOL);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -655,7 +672,7 @@ START_TEST (test_search_from_response_valid_returns_search)
     ck_assert_ptr_nonnull (search);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_NONE);
     smm_search_destroy (search);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -667,7 +684,7 @@ START_TEST (test_search_from_response_server_error_sets_server)
     smm_search search = smm_search_from_response (asset, 500, "text/plain", "oops", 4);
     ck_assert_ptr_null (search);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_SERVER);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -820,7 +837,7 @@ START_TEST (test_get_search_requests_json)
     ck_assert_ptr_nonnull (search);
 
     smm_search_destroy (search);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
     pthread_join (thread, NULL);
     close (srv.listen_fd);
@@ -860,7 +877,7 @@ START_TEST (test_get_search_404_clears_prior_error)
     ck_assert_ptr_null (search);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_NONE);
 
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
     pthread_join (thread, NULL);
     close (srv.listen_fd);
@@ -1060,7 +1077,7 @@ START_TEST (test_report_position_nan_sets_invalid_arg)
     ck_assert_int_eq (smm_asset_report_position (asset, NAN, 172.6, 100, 270, 3), false);
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_INVALID_ARG);
 
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -1075,7 +1092,7 @@ START_TEST (test_get_search_nan_sets_invalid_arg)
     ck_assert_ptr_null (smm_asset_get_search (asset, NAN, 172.6));
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_INVALID_ARG);
 
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -1094,7 +1111,7 @@ START_TEST (test_get_search_out_of_range_sets_invalid_arg)
     ck_assert_ptr_null (smm_asset_get_search (asset, 0.0, -180.1));
     ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_INVALID_ARG);
 
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     smm_connection_close (conn);
 }
 END_TEST
@@ -1130,14 +1147,14 @@ START_TEST (test_asset_outlives_connection)
     smm_connection_close (conn);
     /* asset holds its own reference; the connection must not be freed yet */
     ck_assert_str_eq (smm_asset_name (asset), "A");
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     /* connection is freed here when asset's ref is dropped — no double-free */
 }
 END_TEST
 
 START_TEST (test_asset_create_balances_connection_ref)
 {
-    /* smm_asset_create takes one connection reference and smm_asset_free_asset
+    /* smm_asset_create takes one connection reference and smm_asset_destroy
      * drops it; the count must return to where it started. */
     smm_connection conn = smm_asset_connect ("http://example.com", "user", "pass");
     ck_assert_ptr_nonnull (conn);
@@ -1145,7 +1162,7 @@ START_TEST (test_asset_create_balances_connection_ref)
     smm_asset asset = smm_asset_create (conn, "name", "type", 1, 2);
     ck_assert_ptr_nonnull (asset);
     ck_assert_int_eq (conn->refcount, before + 1);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
     ck_assert_int_eq (conn->refcount, before);
     smm_connection_close (conn);
 }
@@ -1157,7 +1174,7 @@ START_TEST (test_report_position_null_conn)
     ck_assert_ptr_nonnull (asset);
     bool r = smm_asset_report_position (asset, -43.5, 172.6, 100, 270, 3);
     ck_assert_int_eq (r, false);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -1167,7 +1184,7 @@ START_TEST (test_set_command_from_plaintext_continue)
     ck_assert_ptr_nonnull (asset);
     smm_asset_set_command_from_plaintext (asset, "Continue", 8);
     ck_assert_int_eq (smm_asset_last_command (asset), SMM_COMMAND_CONTINUE);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -1177,7 +1194,7 @@ START_TEST (test_set_command_from_plaintext_other)
     ck_assert_ptr_nonnull (asset);
     smm_asset_set_command_from_plaintext (asset, "Other", 5);
     ck_assert_int_eq (smm_asset_last_command (asset), SMM_COMMAND_NONE);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -1187,7 +1204,7 @@ START_TEST (test_set_command_from_plaintext_null)
     ck_assert_ptr_nonnull (asset);
     smm_asset_set_command_from_plaintext (asset, NULL, 0);
     ck_assert_int_eq (smm_asset_last_command (asset), SMM_COMMAND_NONE);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -1197,7 +1214,7 @@ START_TEST (test_set_command_from_plaintext_zero_length)
     ck_assert_ptr_nonnull (asset);
     smm_asset_set_command_from_plaintext (asset, "", 0);
     ck_assert_int_eq (smm_asset_last_command (asset), SMM_COMMAND_NONE);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -1207,7 +1224,7 @@ START_TEST (test_set_command_from_plaintext_with_trailing)
     ck_assert_ptr_nonnull (asset);
     smm_asset_set_command_from_plaintext (asset, "Continue\0garbage", 16);
     ck_assert_int_eq (smm_asset_last_command (asset), SMM_COMMAND_CONTINUE);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -1272,7 +1289,7 @@ START_TEST (test_asset_get_last_error_initial)
     char msg[64];
     ck_assert_int_eq (smm_asset_get_last_error (asset, msg, sizeof (msg)), SMM_ERROR_NONE);
     ck_assert_str_eq (msg, "");
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -1308,7 +1325,7 @@ START_TEST (test_report_position_sets_asset_error_not_conn)
     ck_assert_int_ne (smm_asset_get_last_error (asset, msg, sizeof (msg)), SMM_ERROR_NONE);
     /* A real error must come with a human-readable description. */
     ck_assert_int_gt (strlen (msg), 0);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -1325,7 +1342,7 @@ START_TEST (test_get_last_error_message_truncated_to_buffer)
     /* NULL message / zero length only query the code. */
     ck_assert_int_ne (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_NONE);
     ck_assert_int_ne (smm_asset_get_last_error (asset, tiny, 0), SMM_ERROR_NONE);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -2601,7 +2618,7 @@ START_TEST (test_asset_last_goto_pos_not_goto)
     ck_assert_int_eq (res, false);
     ck_assert_ldouble_eq_tol (lat, 99.0, 0.0001);
     ck_assert_ldouble_eq_tol (lon, 99.0, 0.0001);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -2618,7 +2635,7 @@ START_TEST (test_asset_last_goto_pos_goto)
     ck_assert_int_eq (res, true);
     ck_assert_ldouble_eq_tol (lat, -43.5, 0.0001);
     ck_assert_ldouble_eq_tol (lon, 172.6, 0.0001);
-    smm_asset_free_asset (asset);
+    smm_asset_destroy (asset);
 }
 END_TEST
 
@@ -3002,6 +3019,7 @@ smm_suite (void)
     suite_add_tcase (s, tc_csrf);
 
     TCase *tc_assets = tcase_create ("Assets");
+    tcase_add_test (tc_assets, test_asset_from_id);
     tcase_add_test (tc_assets, test_assets_parsing);
     tcase_add_test (tc_assets, test_assets_parsing_empty);
     tcase_add_test (tc_assets, test_assets_parsing_invalid);

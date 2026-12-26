@@ -4,7 +4,9 @@ smm_asset_connection_login
 smm_asset_connection_timeouts_set
 smm_asset_connection_tls_verify_set
 smm_asset_debugging_set
+smm_asset_destroy
 smm_asset_free_assets
+smm_asset_from_id
 smm_asset_get_assets
 smm_asset_get_last_error
 smm_asset_get_search

@@ -201,7 +201,6 @@ bool smm_parse_waypoints (const char *data, size_t len, smm_waypoints *waypoints
 
 smm_asset smm_asset_create (smm_connection connection, const char *name, const char *type, long long asset_id,
                             long long asset_type_id);
-void smm_asset_free_asset (smm_asset assets);
 
 char *smm_asset_build_position_body (double lat, double lon, int32_t alt, uint16_t heading, uint8_t fix);
 
