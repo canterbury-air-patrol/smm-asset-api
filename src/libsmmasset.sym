@@ -20,6 +20,7 @@ smm_asset_version_number
 smm_asset_version_string
 smm_connection_close
 smm_connection_get_last_error
+smm_connection_get_token_info
 smm_search_accept
 smm_search_complete
 smm_search_destroy
