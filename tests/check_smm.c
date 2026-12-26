@@ -886,6 +886,32 @@ START_TEST (test_token_get)
 }
 END_TEST
 
+START_TEST (test_token_waypoints)
+{
+    const char *offer = "{\"object_url\":\"/search/17/\",\"distance\":10,\"length\":100,\"sweep_width\":50}";
+    struct capture_request_server_s srv
+        = { .status = _i == 0 ? 200 : 403,
+            .body = "{\"features\":[{\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[173,-44],[172,-43]]}}]}" };
+    pthread_t thread;
+    smm_connection conn = token_fixture (&srv, &thread);
+    smm_asset asset = smm_asset_from_id (conn, 42);
+    smm_search search = smm_search_from_response (asset, 200, "application/json", offer, strlen (offer));
+    ck_assert_ptr_nonnull (search);
+    smm_asset_destroy (asset);
+    smm_connection_close (conn);
+    smm_waypoints points = NULL;
+    size_t count = 0;
+    ck_assert_int_eq (smm_search_get_waypoints (search, &points, &count), _i == 0);
+    check_token_request (&srv, thread);
+    ck_assert_ptr_nonnull (strstr (srv.request, "GET /search/17/ "));
+    ck_assert_ptr_nonnull (strstr (srv.request, "Accept: application/json"));
+    ck_assert_uint_eq (count, _i == 0 ? 2 : 0);
+    ck_assert_int_eq (smm_search_get_last_error (search, NULL, 0), _i == 0 ? SMM_ERROR_NONE : SMM_ERROR_PERMISSION);
+    smm_waypoints_free (points, count);
+    smm_search_destroy (search);
+}
+END_TEST
+
 START_TEST (test_token_info)
 {
     const char *body[]
@@ -3042,6 +3068,7 @@ smm_suite (void)
     tcase_add_test (tc_conn, test_token_validation);
     tcase_add_test (tc_conn, test_token_get);
     tcase_add_test (tc_conn, test_token_redirect);
+    tcase_add_loop_test (tc_conn, test_token_waypoints, 0, 2);
     tcase_add_loop_test (tc_conn, test_token_info, 0, 4);
     tcase_add_loop_test (tc_conn, test_token_errors, 0, 4);
     tcase_add_test (tc_conn, test_curl_timeout_constants);
