@@ -269,6 +269,7 @@ connection_create (const char *host, const char *user, const char *pass, const c
             if (token && http_ok && strcmp (scheme, "http") == 0)
             {
                 http_ok = strcmp (chost, "127.0.0.1") == 0;
+                conn->token_loopback_http = http_ok;
             }
             conn->state = http_ok ? SMM_CONNECTION_NEW : SMM_CONNECTION_HOST_INVALID;
             curl_free (scheme);

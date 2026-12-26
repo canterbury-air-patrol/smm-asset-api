@@ -415,7 +415,7 @@ smm_connection_curl_retrieve_url_r (smm_connection conn, const char *path, const
         curl_easy_setopt (curl, CURLOPT_SHARE, share);
         curl_easy_setopt (curl, CURLOPT_COOKIEFILE, "");
     }
-    else if (curl_easy_setopt (curl, CURLOPT_NOPROXY, "127.0.0.1") != CURLE_OK)
+    else if (conn->token_loopback_http && curl_easy_setopt (curl, CURLOPT_PROXY, "") != CURLE_OK)
     {
         goto out;
     }
