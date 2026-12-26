@@ -1131,7 +1131,13 @@ smm_connection_curl_retrieve_url (smm_connection conn, const char *path, const c
      * (e.g. cookies already valid on the shared handle). The login-page fetch
      * itself uses the raw _r path, so it never reaches here and cannot flip the
      * state to CONNECTED before authentication actually completes. */
-    if (res != NULL && res->success && res->httpcode == HTTP_SUCCESS)
+    if (res && conn->token && res->httpcode == HTTP_UNAUTHORIZED)
+    {
+        pthread_mutex_lock (&conn->lock);
+        conn->state = SMM_CONNECTION_AUTHENTICATION_FAILURE;
+        pthread_mutex_unlock (&conn->lock);
+    }
+    else if (res != NULL && res->success && res->httpcode == HTTP_SUCCESS)
     {
         pthread_mutex_lock (&conn->lock);
         conn->state = SMM_CONNECTION_CONNECTED;
