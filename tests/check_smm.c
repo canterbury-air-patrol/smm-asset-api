@@ -696,6 +696,7 @@ struct capture_request_server_s
     /* HTTP status to answer with: 0 (or 200) responds 200 with a valid
      * closest-search JSON body; 404 responds with a plain-text not-found. */
     long status;
+    const char *body;
     char request[2048];
 };
 
@@ -783,7 +784,15 @@ capture_search_server_thread (void *arg)
 
         char resp[512];
         int n;
-        if (srv->status == 404)
+        if (srv->body)
+        {
+            n = snprintf (resp, sizeof (resp),
+                          "HTTP/1.1 %ld Test\r\nContent-Type: application/json\r\n"
+                          "Location: http://localhost:1/accounts/login/\r\n"
+                          "Set-Cookie: csrftoken=unused\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                          srv->status, strlen (srv->body), srv->body);
+        }
+        else if (srv->status == 404)
         {
             const char body[] = "No suitable searches exist";
             n = snprintf (resp, sizeof (resp),
@@ -815,6 +824,83 @@ capture_search_server_thread (void *arg)
     }
     return NULL;
 }
+
+START_TEST (test_token_validation)
+{
+    const char *invalid[] = { NULL, "", " ", "ab cd", "ab\r", "ab\nX: y", "ab\t", "\x7f" };
+    for (size_t i = 0; i < sizeof (invalid) / sizeof (invalid[0]); ++i)
+    {
+        ck_assert_ptr_null (smm_asset_connect_token ("https://example.org", invalid[i]));
+    }
+    ck_assert_ptr_null (smm_asset_connect_token (NULL, "secret"));
+    ck_assert_ptr_null (smm_asset_connect_token ("http://example.org", "secret"));
+    ck_assert_ptr_null (smm_asset_connect_token ("https://user@example.org", "secret"));
+    smm_connection conn = smm_asset_connect_token ("https://example.org", "secret");
+    ck_assert_ptr_nonnull (conn);
+    ck_assert_int_eq (smm_asset_connection_get_state (conn), SMM_CONNECTION_NEW);
+    ck_assert (!smm_asset_connection_login (conn));
+    smm_connection_close (conn);
+}
+END_TEST
+
+static smm_connection
+token_fixture (struct capture_request_server_s *srv, pthread_t *thread)
+{
+    capture_server_listen (srv);
+    char host[64];
+    snprintf (host, sizeof (host), "http://127.0.0.1:%u", srv->port);
+    char token[] = "device-secret";
+    smm_connection conn = smm_asset_connect_token (host, token);
+    ck_assert_ptr_nonnull (conn);
+    token[0] = 'X';
+    smm_asset_connection_timeouts_set (conn, 1, 1);
+    ck_assert_int_eq (pthread_create (thread, NULL, capture_search_server_thread, srv), 0);
+    return conn;
+}
+
+static void
+check_token_request (struct capture_request_server_s *srv, pthread_t thread)
+{
+    pthread_join (thread, NULL);
+    close (srv->listen_fd);
+    ck_assert_ptr_nonnull (strstr (srv->request, "\r\nAuthorization: Bearer device-secret\r\n"));
+    ck_assert_ptr_null (strstr (srv->request, "X-CSRFToken:"));
+    ck_assert_ptr_null (strstr (srv->request, "Cookie:"));
+}
+
+START_TEST (test_token_get)
+{
+    struct capture_request_server_s srv = { .status = 200, .body = "{\"assets\":[]}" };
+    pthread_t thread;
+    smm_connection conn = token_fixture (&srv, &thread);
+    smm_assets assets = NULL;
+    size_t count = 0;
+    ck_assert (smm_asset_get_assets (conn, &assets, &count));
+    check_token_request (&srv, thread);
+    ck_assert_ptr_nonnull (strstr (srv.request, "GET /assets/ "));
+    ck_assert_ptr_nonnull (strstr (srv.request, "Accept: application/json"));
+    ck_assert_ptr_null (conn->csrfmiddlewaretoken);
+    ck_assert_int_eq (smm_asset_connection_get_state (conn), SMM_CONNECTION_CONNECTED);
+    smm_asset_free_assets (assets, count);
+    smm_connection_close (conn);
+}
+END_TEST
+
+START_TEST (test_token_redirect)
+{
+    struct capture_request_server_s srv = { .status = 302, .body = "" };
+    pthread_t thread;
+    smm_connection conn = token_fixture (&srv, &thread);
+    smm_asset asset = smm_asset_from_id (conn, 42);
+    ck_assert (!smm_asset_report_position (asset, -43, 172, 35, 270, 3));
+    check_token_request (&srv, thread);
+    ck_assert_ptr_nonnull (strstr (srv.request, "POST /data/assets/42/position/add/ "));
+    ck_assert_int_eq (smm_asset_connection_get_state (conn), SMM_CONNECTION_NEW);
+    ck_assert_int_eq (smm_connection_get_last_error (conn, NULL, 0), SMM_ERROR_NONE);
+    smm_asset_destroy (asset);
+    smm_connection_close (conn);
+}
+END_TEST
 
 START_TEST (test_get_search_requests_json)
 {
@@ -2906,6 +2992,9 @@ smm_suite (void)
     s = suite_create ("SMM");
 
     tc_conn = tcase_create ("Connection");
+    tcase_add_test (tc_conn, test_token_validation);
+    tcase_add_test (tc_conn, test_token_get);
+    tcase_add_test (tc_conn, test_token_redirect);
     tcase_add_test (tc_conn, test_curl_timeout_constants);
     tcase_add_test (tc_conn, test_httpcode_is_redirect);
     tcase_add_test (tc_conn, test_httpcode_is_not_redirect);

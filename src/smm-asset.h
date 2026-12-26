@@ -204,6 +204,14 @@ void smm_asset_debugging_set (bool debug);
 smm_connection smm_asset_connect (const char *host, const char *user, const char *pass);
 
 /**
+ * Create a lazy Bearer connection. Copies the raw token (nonempty printable
+ * ASCII without whitespace). Requires HTTPS except for HTTP on 127.0.0.1.
+ * Returns NULL for invalid input or setup failure. The first API request
+ * authenticates directly. No redirects, cookies or session login are used.
+ */
+smm_connection smm_asset_connect_token (const char *host, const char *token);
+
+/**
  * Check the state of a connection
  *
  * Authentication is performed lazily on the first request, so a freshly
@@ -221,6 +229,7 @@ smm_connection smm_asset_connect (const char *host, const char *user, const char
 smm_connection_status smm_asset_connection_get_state (smm_connection connection);
 
 /**
+ * For username/password connections only. Token connections return false.
  * Authenticate the connection now, rather than waiting for the first request
  * to trigger login lazily.
  *
