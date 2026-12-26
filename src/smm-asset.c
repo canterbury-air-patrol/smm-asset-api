@@ -634,7 +634,7 @@ smm_parse_assets (smm_connection connection, const char *data, size_t len, smm_a
                     }
                     else
                     {
-                        smm_asset_free_asset (new_asset);
+                        smm_asset_destroy (new_asset);
                         smm_asset_free_assets (*assets, *assets_count);
                         *assets = NULL;
                         *assets_count = 0;
@@ -705,8 +705,18 @@ smm_asset_get_assets (smm_connection connection, smm_assets *assets, size_t *ass
     return parse_res;
 }
 
+smm_asset
+smm_asset_from_id (smm_connection connection, long long asset_id)
+{
+    if (!connection || asset_id <= 0)
+    {
+        return NULL;
+    }
+    return smm_asset_create (connection, NULL, NULL, asset_id, 0);
+}
+
 void
-smm_asset_free_asset (smm_asset asset)
+smm_asset_destroy (smm_asset asset)
 {
     if (asset)
     {
@@ -723,7 +733,7 @@ smm_asset_free_assets (smm_assets assets, size_t assets_count)
 {
     for (size_t i = 0; i < assets_count; i++)
     {
-        smm_asset_free_asset (assets[i]);
+        smm_asset_destroy (assets[i]);
     }
     free (assets);
 }

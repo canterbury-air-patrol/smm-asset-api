@@ -302,6 +302,18 @@ bool smm_asset_get_assets (smm_connection connection, smm_assets *assets, size_t
 void smm_asset_free_assets (smm_assets assets, size_t assets_count);
 
 /**
+ * Create a handle for a known positive asset ID without a network request.
+ * The handle retains the connection. Name and type are unavailable (NULL).
+ * Returns NULL for invalid arguments or allocation failure. The server checks
+ * access when the handle is used. Release with smm_asset_destroy().
+ */
+smm_asset smm_asset_from_id (smm_connection connection, long long asset_id);
+
+/** Release a standalone asset from smm_asset_from_id(). For assets returned
+ * by smm_asset_get_assets(), release the entire list with smm_asset_free_assets(). */
+void smm_asset_destroy (smm_asset asset);
+
+/**
  * Get the name of the specified asset
  *
  * @param asset the Asset
