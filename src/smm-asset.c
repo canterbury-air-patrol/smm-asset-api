@@ -158,10 +158,10 @@ smm_asset_debugging_set (bool debug)
     smm_debug = debug;
 }
 
-smm_connection
-smm_asset_connect (const char *host, const char *user, const char *pass)
+static smm_connection
+connection_create (const char *host, const char *user, const char *pass, const char *token)
 {
-    if (host == NULL || user == NULL || pass == NULL)
+    if (host == NULL || (!token && (!user || !pass)))
     {
         return NULL;
     }
@@ -173,18 +173,26 @@ smm_asset_connect (const char *host, const char *user, const char *pass)
     }
 
     conn->host = strdup (host);
-    conn->user = strdup (user);
-    conn->pass = strdup (pass);
+    if (token)
+    {
+        conn->token = strdup (token);
+    }
+    else
+    {
+        conn->user = strdup (user);
+        conn->pass = strdup (pass);
+    }
     conn->verify_tls = true;
     conn->refcount = 1;
     conn->last_error.code = SMM_ERROR_NONE;
     conn->last_error.message[0] = '\0';
 
-    if (!conn->host || !conn->user || !conn->pass)
+    if (!conn->host || (token ? !conn->token : (!conn->user || !conn->pass)))
     {
         free (conn->host);
-        free (conn->user);
-        free (conn->pass);
+        smm_secure_free (&conn->user);
+        smm_secure_free (&conn->pass);
+        smm_secure_free (&conn->token);
         free (conn);
         return NULL;
     }
@@ -258,6 +266,10 @@ smm_asset_connect (const char *host, const char *user, const char *pass)
             bool no_user = smm_url_part_absent (curlu, CURLUPART_USER, CURLUE_NO_USER, &user_part);
             bool no_password = smm_url_part_absent (curlu, CURLUPART_PASSWORD, CURLUE_NO_PASSWORD, &password_part);
             bool http_ok = scheme_ok && host_ok && no_query && no_fragment && no_user && no_password;
+            if (token && http_ok && strcmp (scheme, "http") == 0)
+            {
+                http_ok = strcmp (chost, "127.0.0.1") == 0;
+            }
             conn->state = http_ok ? SMM_CONNECTION_NEW : SMM_CONNECTION_HOST_INVALID;
             curl_free (scheme);
             curl_free (chost);
@@ -273,6 +285,35 @@ smm_asset_connect (const char *host, const char *user, const char *pass)
         conn->state = SMM_CONNECTION_FAILURE;
     }
 
+    return conn;
+}
+
+smm_connection
+smm_asset_connect (const char *host, const char *user, const char *pass)
+{
+    return connection_create (host, user, pass, NULL);
+}
+
+smm_connection
+smm_asset_connect_token (const char *host, const char *token)
+{
+    if (!token || !*token)
+    {
+        return NULL;
+    }
+    for (const unsigned char *c = (const unsigned char *)token; *c; ++c)
+    {
+        if (*c <= 0x20 || *c >= 0x7f)
+        {
+            return NULL;
+        }
+    }
+    smm_connection conn = connection_create (host, NULL, NULL, token);
+    if (conn && conn->state != SMM_CONNECTION_NEW)
+    {
+        smm_connection_close (conn);
+        return NULL;
+    }
     return conn;
 }
 
@@ -483,6 +524,7 @@ smm_connection_unref (smm_connection connection)
          * so they do not linger in the heap after the connection is closed. */
         smm_secure_free (&connection->user);
         smm_secure_free (&connection->pass);
+        smm_secure_free (&connection->token);
         smm_secure_free (&connection->csrfmiddlewaretoken);
         smm_connection_share_destroy (connection);
         pthread_cond_destroy (&connection->login_cond);

@@ -410,11 +410,18 @@ smm_connection_curl_retrieve_url_r (smm_connection conn, const char *path, const
         goto out;
     }
 
-    curl_easy_setopt (curl, CURLOPT_SHARE, share);
+    if (!conn->token)
+    {
+        curl_easy_setopt (curl, CURLOPT_SHARE, share);
+        curl_easy_setopt (curl, CURLOPT_COOKIEFILE, "");
+    }
+    else if (curl_easy_setopt (curl, CURLOPT_NOPROXY, "127.0.0.1") != CURLE_OK)
+    {
+        goto out;
+    }
     curl_easy_setopt (curl, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt (curl, CURLOPT_SSL_VERIFYPEER, verify_tls ? 1L : 0L);
     curl_easy_setopt (curl, CURLOPT_SSL_VERIFYHOST, verify_tls ? 2L : 0L);
-    curl_easy_setopt (curl, CURLOPT_COOKIEFILE, "");
     curl_easy_setopt (curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt (curl, CURLOPT_CONNECTTIMEOUT,
                       connect_timeout > 0 ? connect_timeout : SMM_CURL_CONNECT_TIMEOUT_SECS);
@@ -447,27 +454,32 @@ smm_connection_curl_retrieve_url_r (smm_connection conn, const char *path, const
 
     if (json)
     {
-        headers = curl_slist_append (headers, "Accept: application/json");
-    }
-    /* Present the CSRF token as a header on POSTs. Using the header (rather than
-     * a form field) means a request retried after a lazy login re-reads the
-     * freshly rotated token, instead of resending a body fixed before login. */
-    if (csrf_token)
-    {
-        char *csrf_header = NULL;
-        if (asprintf (&csrf_header, "X-CSRFToken: %s", csrf_token) >= 0)
+        headers = curl_slist_append (NULL, "Accept: application/json");
+        if (!headers)
         {
-            headers = curl_slist_append (headers, csrf_header);
-            /* curl_slist_append took a copy, so scrub ours before freeing.
-             * The slist's copy is freed unscrubbed by curl_slist_free_all —
-             * the same out-of-reach boundary as libcurl's cookie jar, which
-             * holds the session cookie itself. */
-            smm_secure_free (&csrf_header);
+            goto out;
         }
     }
-    if (headers)
+    if (conn->token || csrf_token)
     {
-        curl_easy_setopt (curl, CURLOPT_HTTPHEADER, headers);
+        char *header = NULL;
+        if (asprintf (&header, "%s%s",
+                      conn->token ? "Authorization: Bearer " : "X-CSRFToken: ", conn->token ? conn->token : csrf_token)
+            < 0)
+        {
+            goto out;
+        }
+        struct curl_slist *updated = curl_slist_append (headers, header);
+        smm_secure_free (&header);
+        if (!updated)
+        {
+            goto out;
+        }
+        headers = updated;
+    }
+    if (headers && curl_easy_setopt (curl, CURLOPT_HTTPHEADER, headers) != CURLE_OK)
+    {
+        goto out;
     }
 
     DEBUG ("fetching %s\n", res->full_uri);
@@ -477,7 +489,10 @@ smm_connection_curl_retrieve_url_r (smm_connection conn, const char *path, const
 
     /* Keep the stored CSRF token current with the cookie jar (the server may
      * set or rotate the csrftoken cookie on any response, notably login). */
-    smm_connection_update_csrf_from_cookies (conn, curl);
+    if (!conn->token)
+    {
+        smm_connection_update_csrf_from_cookies (conn, curl);
+    }
 
     if (cres != CURLE_OK)
     {
@@ -528,14 +543,15 @@ smm_connection_curl_retrieve_url_r (smm_connection conn, const char *path, const
 
 out:
     smm_secure_free (&csrf_token);
-    if (headers)
-    {
-        curl_slist_free_all (headers);
-    }
     if (curl)
     {
         curl_easy_cleanup (curl);
     }
+    for (struct curl_slist *item = headers; item; item = item->next)
+    {
+        smm_secure_clear (item->data);
+    }
+    curl_slist_free_all (headers);
     if (have_io_lock)
     {
         pthread_mutex_unlock (&conn->io_lock);
@@ -748,6 +764,12 @@ smm_asset_connection_login (smm_connection connection)
 
     if (connection == NULL)
     {
+        return false;
+    }
+
+    if (connection->token)
+    {
+        smm_connection_set_error (connection, SMM_ERROR_INVALID_ARG, "session login requires username and password");
         return false;
     }
 
@@ -1047,7 +1069,7 @@ smm_connection_curl_retrieve_url (smm_connection conn, const char *path, const c
     struct smm_curl_res_s *res
         = smm_connection_curl_retrieve_url_r (conn, path, post_data, buf ? to_buffer : NULL, buf, json);
 
-    while (retry && retries < 3 && res != NULL)
+    while (retry && retries < 3 && res != NULL && !conn->token)
     {
         retry = false;
         retries++;
