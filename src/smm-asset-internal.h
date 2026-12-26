@@ -85,6 +85,7 @@ struct smm_connection_s
     char *user;
     char *pass;
     char *token; /* Immutable until the last connection reference is released. */
+    bool token_loopback_http;
     smm_connection_status state;
     CURLSH *share;
     char *csrfmiddlewaretoken;
