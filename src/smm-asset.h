@@ -48,7 +48,7 @@
  * Numeric library version: (major << 16) | (minor << 8) | patch.
  * Suitable for comparisons, e.g. #if SMM_VERSION_NUMBER >= 0x010100.
  */
-#define SMM_VERSION_NUMBER ((SMM_VERSION_MAJOR << 16) | (SMM_VERSION_MINOR << 8) | SMM_VERSION_PATCH)
+#define SMM_VERSION_NUMBER (SMM_VERSION_MAJOR * 0x10000U + SMM_VERSION_MINOR * 0x100U + SMM_VERSION_PATCH)
 
 /**
  * Error codes returned by smm_connection_get_last_error()
