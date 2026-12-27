@@ -975,6 +975,77 @@ START_TEST (test_token_redirect)
 }
 END_TEST
 
+/* Point curl's proxy variables at the capture server, with no exclusions.
+ * Saves the old values because CK_FORK=no runs every test in one process. */
+static const char *const proxy_vars[]
+    = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" };
+#define PROXY_VAR_COUNT (sizeof (proxy_vars) / sizeof (proxy_vars[0]))
+
+static void
+proxy_env_set (const char *proxy, char *saved[PROXY_VAR_COUNT])
+{
+    for (size_t i = 0; i < PROXY_VAR_COUNT; ++i)
+    {
+        const char *old = getenv (proxy_vars[i]);
+        saved[i] = old ? strdup (old) : NULL;
+        unsetenv (proxy_vars[i]);
+    }
+    ck_assert_int_eq (setenv ("http_proxy", proxy, 1), 0);
+    ck_assert_int_eq (setenv ("https_proxy", proxy, 1), 0);
+}
+
+static void
+proxy_env_restore (char *saved[PROXY_VAR_COUNT])
+{
+    for (size_t i = 0; i < PROXY_VAR_COUNT; ++i)
+    {
+        if (saved[i])
+        {
+            setenv (proxy_vars[i], saved[i], 1);
+            free (saved[i]);
+        }
+        else
+        {
+            unsetenv (proxy_vars[i]);
+        }
+    }
+}
+
+/* The capture server is both the origin and the configured proxy, so the form
+ * of the request line shows which route was taken. Loopback HTTP must go
+ * direct, or the proxy would see the token in clear. HTTPS must still honour
+ * the application's proxy settings, and must not show the proxy the token. */
+START_TEST (test_token_proxy)
+{
+    const bool https = _i == 1;
+    struct capture_request_server_s srv = { .status = 200, .body = "{\"assets\":[]}" };
+    pthread_t thread;
+    char url[64];
+    char *saved[PROXY_VAR_COUNT];
+    capture_server_listen (&srv);
+    snprintf (url, sizeof (url), "http://127.0.0.1:%u", srv.port);
+    proxy_env_set (url, saved);
+    snprintf (url, sizeof (url), "%s://127.0.0.1:%u", https ? "https" : "http", srv.port);
+    smm_connection conn = smm_asset_connect_token (url, "device-secret");
+    ck_assert_ptr_nonnull (conn);
+    smm_asset_connection_timeouts_set (conn, 1, 1);
+    ck_assert_int_eq (pthread_create (&thread, NULL, capture_search_server_thread, &srv), 0);
+    smm_assets assets = NULL;
+    size_t count = 0;
+    bool ok = smm_asset_get_assets (conn, &assets, &count);
+    pthread_join (thread, NULL);
+    close (srv.listen_fd);
+    proxy_env_restore (saved);
+
+    ck_assert_int_eq (ok, !https);
+    const char *expected = https ? "CONNECT 127.0.0.1:" : "GET /assets/ ";
+    ck_assert_msg (strncmp (srv.request, expected, strlen (expected)) == 0, "unexpected request: %s", srv.request);
+    ck_assert_int_eq (strstr (srv.request, "device-secret") != NULL, !https);
+    smm_asset_free_assets (assets, count);
+    smm_connection_close (conn);
+}
+END_TEST
+
 START_TEST (test_get_search_requests_json)
 {
     struct capture_request_server_s srv;
@@ -3068,6 +3139,7 @@ smm_suite (void)
     tcase_add_test (tc_conn, test_token_validation);
     tcase_add_test (tc_conn, test_token_get);
     tcase_add_test (tc_conn, test_token_redirect);
+    tcase_add_loop_test (tc_conn, test_token_proxy, 0, 2);
     tcase_add_loop_test (tc_conn, test_token_waypoints, 0, 2);
     tcase_add_loop_test (tc_conn, test_token_info, 0, 4);
     tcase_add_loop_test (tc_conn, test_token_errors, 0, 4);
