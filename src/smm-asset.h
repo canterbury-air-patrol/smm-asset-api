@@ -206,9 +206,26 @@ smm_connection smm_asset_connect (const char *host, const char *user, const char
 
 /**
  * Create a lazy Bearer connection. Copies the raw token (nonempty printable
- * ASCII without whitespace). Requires HTTPS except for HTTP on 127.0.0.1.
- * Returns NULL for invalid input or setup failure. The first API request
- * authenticates directly. No redirects, cookies or session login are used.
+ * ASCII without whitespace). Requires HTTPS except for HTTP on 127.0.0.1. The
+ * first API request authenticates directly. No redirects, cookies or session
+ * login are used.
+ *
+ * @param host the URI of the smm server, as for @ref smm_asset_connect
+ * @param token the raw token, without a "Bearer" prefix
+ *
+ * @return NULL only for NULL arguments or allocation failure. Otherwise a
+ *         connection to release with @ref smm_connection_close. Its state is
+ *         SMM_CONNECTION_NEW if it is usable, or one of these, with the reason
+ *         available from @ref smm_connection_get_last_error:
+ *         - SMM_CONNECTION_HOST_INVALID: malformed or insecure host
+ *           (SMM_ERROR_INVALID_ARG)
+ *         - SMM_CONNECTION_AUTHENTICATION_FAILURE: malformed token
+ *           (SMM_ERROR_INVALID_ARG)
+ *         - SMM_CONNECTION_FAILURE: libcurl failed to initialise
+ *           (SMM_ERROR_NETWORK)
+ *
+ *         A connection that is not usable refuses every request and never
+ *         sends the token.
  */
 smm_connection smm_asset_connect_token (const char *host, const char *token);
 

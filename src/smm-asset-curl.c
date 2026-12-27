@@ -358,6 +358,12 @@ smm_connection_curl_retrieve_url_r (smm_connection conn, const char *path, const
         return NULL;
     }
 
+    if (conn->rejected)
+    {
+        DEBUG ("connection was rejected at creation (%s); refusing request\n", conn->rejected);
+        return NULL;
+    }
+
     res = (struct smm_curl_res_s *)calloc (1, sizeof (struct smm_curl_res_s));
     if (res == NULL)
     {

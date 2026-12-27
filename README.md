@@ -39,6 +39,7 @@ HTTP is available only on 127.0.0.1 for local tests.
 
 ```c
 #include <smm-asset.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -46,8 +47,15 @@ int main(void)
 {
     smm_connection conn = smm_asset_connect_token("https://smm.example.org",
                                                   getenv("SMM_TOKEN"));
-    if (!conn)
+    if (smm_asset_connection_get_state(conn) != SMM_CONNECTION_NEW)
+    {
+        char reason[256];
+        smm_connection_get_last_error(conn, reason, sizeof(reason));
+        fprintf(stderr, "Cannot connect: %s\n",
+                conn ? reason : "SMM_TOKEN is not set, or out of memory");
+        smm_connection_close(conn);
         return 1;
+    }
 
     smm_token_info grant;
     int result = 1;
