@@ -270,6 +270,10 @@ connection_create (const char *host, const char *user, const char *pass, const c
             {
                 http_ok = strcmp (chost, "127.0.0.1") == 0;
                 conn->token_loopback_http = http_ok;
+                if (!http_ok)
+                {
+                    conn->rejected = "token requires an https host (http is allowed only on 127.0.0.1)";
+                }
             }
             conn->state = http_ok ? SMM_CONNECTION_NEW : SMM_CONNECTION_HOST_INVALID;
             curl_free (scheme);
@@ -295,25 +299,56 @@ smm_asset_connect (const char *host, const char *user, const char *pass)
     return connection_create (host, user, pass, NULL);
 }
 
-smm_connection
-smm_asset_connect_token (const char *host, const char *token)
+/* A token is sent verbatim in a header, so allow only printable ASCII without
+ * whitespace. This also rules out header injection. */
+static bool
+token_valid (const char *token)
 {
-    if (!token || !*token)
-    {
-        return NULL;
-    }
     for (const unsigned char *c = (const unsigned char *)token; *c; ++c)
     {
         if (*c <= 0x20 || *c >= 0x7f)
         {
-            return NULL;
+            return false;
         }
     }
-    smm_connection conn = connection_create (host, NULL, NULL, token);
-    if (conn && conn->state != SMM_CONNECTION_NEW)
+    return *token != '\0';
+}
+
+smm_connection
+smm_asset_connect_token (const char *host, const char *token)
+{
+    if (!token)
     {
+        return NULL;
+    }
+    smm_connection conn = connection_create (host, NULL, NULL, token);
+    if (!conn || conn->share == NULL)
+    {
+        /* Out of memory, or libcurl failed to initialise. The latter has
+         * already recorded its error and refuses requests. */
+        return conn;
+    }
+    if (conn->state == SMM_CONNECTION_FAILURE)
+    {
+        /* The host could not be checked for lack of memory. */
         smm_connection_close (conn);
         return NULL;
+    }
+    if (conn->state == SMM_CONNECTION_HOST_INVALID)
+    {
+        if (!conn->rejected)
+        {
+            conn->rejected = "invalid host URL";
+        }
+    }
+    else if (!token_valid (token))
+    {
+        conn->rejected = "token must be nonempty printable ASCII without whitespace";
+        conn->state = SMM_CONNECTION_AUTHENTICATION_FAILURE;
+    }
+    if (conn->rejected)
+    {
+        smm_connection_set_error (conn, SMM_ERROR_INVALID_ARG, "%s", conn->rejected);
     }
     return conn;
 }
@@ -702,6 +737,21 @@ smm_parse_assets (smm_connection connection, const char *data, size_t len, smm_a
     return res;
 }
 
+/* Classify a request that produced no response. A connection rejected at
+ * creation never sent one, so report that cause rather than a network failure
+ * the caller might retry forever. */
+static smm_error_code
+no_response_error (smm_connection conn)
+{
+    return conn && conn->rejected ? SMM_ERROR_INVALID_ARG : SMM_ERROR_NETWORK;
+}
+
+static const char *
+no_response_reason (smm_connection conn)
+{
+    return conn && conn->rejected ? conn->rejected : "network failure";
+}
+
 /* Session errors retain their historical classification. Token clients can
  * distinguish expired credentials from a refused operation without relying
  * on the wording of a server error message. */
@@ -794,7 +844,8 @@ smm_connection_get_token_info (smm_connection connection, smm_token_info *info)
     bool ok = false;
     if (!res)
     {
-        smm_connection_set_error (connection, SMM_ERROR_NETWORK, "network failure inspecting token");
+        smm_connection_set_error (connection, no_response_error (connection), "%s inspecting token",
+                                  no_response_reason (connection));
     }
     else if (!res->success || res->httpcode != HTTP_SUCCESS)
     {
@@ -832,7 +883,8 @@ smm_asset_get_assets (smm_connection connection, smm_assets *assets, size_t *ass
     struct smm_curl_res_s *res = smm_connection_curl_retrieve_url (connection, "/assets/", NULL, &buf, true);
     if (res == NULL)
     {
-        smm_connection_set_error (connection, SMM_ERROR_NETWORK, "network failure fetching /assets/");
+        smm_connection_set_error (connection, no_response_error (connection), "%s fetching /assets/",
+                                  no_response_reason (connection));
         free (buf.data);
         return false;
     }
@@ -1210,7 +1262,8 @@ smm_asset_report_position (smm_asset asset, double latitude, double longitude, i
     free (body);
     if (res == NULL)
     {
-        smm_asset_set_error (asset, SMM_ERROR_NETWORK, "network failure reporting position");
+        smm_asset_set_error (asset, no_response_error (asset->conn), "%s reporting position",
+                             no_response_reason (asset->conn));
         free (buf.data);
         return false;
     }
@@ -1487,7 +1540,8 @@ smm_search_get_waypoints (smm_search search, smm_waypoints *waypoints, size_t *w
 
     if (res == NULL)
     {
-        smm_search_set_error (search, SMM_ERROR_NETWORK, "network failure fetching waypoints");
+        smm_search_set_error (search, no_response_error (search->conn), "%s fetching waypoints",
+                              no_response_reason (search->conn));
         free (buf.data);
         return false;
     }
@@ -1551,7 +1605,8 @@ smm_search_action (smm_search search, const char *action)
     free (body);
     if (res == NULL)
     {
-        smm_search_set_error (search, SMM_ERROR_NETWORK, "network failure sending %s action", action);
+        smm_search_set_error (search, no_response_error (search->conn), "%s sending %s action",
+                              no_response_reason (search->conn), action);
         free (buf.data);
         return false;
     }
@@ -1751,7 +1806,8 @@ smm_asset_get_search (smm_asset asset, double latitude, double longitude)
     free (page);
     if (res == NULL)
     {
-        smm_asset_set_error (asset, SMM_ERROR_NETWORK, "network failure fetching closest search");
+        smm_asset_set_error (asset, no_response_error (asset->conn), "%s fetching closest search",
+                             no_response_reason (asset->conn));
         free (buf.data);
         return NULL;
     }

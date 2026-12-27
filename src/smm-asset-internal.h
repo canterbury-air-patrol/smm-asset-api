@@ -86,6 +86,10 @@ struct smm_connection_s
     char *pass;
     char *token; /* Immutable until the last connection reference is released. */
     bool token_loopback_http;
+    /* Why a token connection was rejected at creation, or NULL if it is usable.
+     * Points at a string literal and never changes after creation. While set,
+     * every request is refused, so the token cannot reach an unsafe host. */
+    const char *rejected;
     smm_connection_status state;
     CURLSH *share;
     char *csrfmiddlewaretoken;

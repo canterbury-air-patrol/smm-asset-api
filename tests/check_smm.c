@@ -825,16 +825,72 @@ capture_search_server_thread (void *arg)
     return NULL;
 }
 
+/* A rejected connection must name the cause, and keep naming it from every
+ * object that uses the connection rather than blaming the network. */
+static void
+check_token_rejected (const char *host, const char *token, smm_connection_status state, const char *reason)
+{
+    char message[256];
+    smm_connection conn = smm_asset_connect_token (host, token);
+    ck_assert_ptr_nonnull (conn);
+    ck_assert_int_eq (smm_asset_connection_get_state (conn), state);
+    ck_assert_int_eq (smm_connection_get_last_error (conn, message, sizeof (message)), SMM_ERROR_INVALID_ARG);
+    ck_assert_ptr_nonnull (strstr (message, reason));
+
+    smm_token_info info;
+    ck_assert (!smm_connection_get_token_info (conn, &info));
+    ck_assert_int_eq (smm_connection_get_last_error (conn, message, sizeof (message)), SMM_ERROR_INVALID_ARG);
+    ck_assert_ptr_nonnull (strstr (message, reason));
+
+    smm_asset asset = smm_asset_from_id (conn, 42);
+    ck_assert (!smm_asset_report_position (asset, -43, 172, 35, 270, 3));
+    ck_assert_int_eq (smm_asset_get_last_error (asset, message, sizeof (message)), SMM_ERROR_INVALID_ARG);
+    ck_assert_ptr_nonnull (strstr (message, reason));
+    ck_assert_ptr_null (smm_asset_get_search (asset, -43, 172));
+    ck_assert_int_eq (smm_asset_get_last_error (asset, NULL, 0), SMM_ERROR_INVALID_ARG);
+
+    ck_assert_int_eq (smm_asset_connection_get_state (conn), state);
+    smm_asset_destroy (asset);
+    smm_connection_close (conn);
+}
+
+/* The server is reachable here, so only the refusal keeps the token from it. */
+START_TEST (test_token_rejected_sends_nothing)
+{
+    struct capture_request_server_s srv = { .status = 200, .body = "{}" };
+    char host[64];
+    capture_server_listen (&srv);
+    snprintf (host, sizeof (host), "http://localhost:%u", srv.port);
+    check_token_rejected (host, "secret", SMM_CONNECTION_HOST_INVALID, "requires an https host");
+    fd_set fds;
+    FD_ZERO (&fds);
+    FD_SET (srv.listen_fd, &fds);
+    struct timeval timeout = { 0, 100000 };
+    ck_assert_int_eq (select (srv.listen_fd + 1, &fds, NULL, NULL, &timeout), 0);
+    close (srv.listen_fd);
+}
+END_TEST
+
 START_TEST (test_token_validation)
 {
-    const char *invalid[] = { NULL, "", " ", "ab cd", "ab\r", "ab\nX: y", "ab\t", "\x7f" };
+    const char *invalid[] = { "", " ", "ab cd", "ab\r", "ab\nX: y", "ab\t", "\x7f" };
     for (size_t i = 0; i < sizeof (invalid) / sizeof (invalid[0]); ++i)
     {
-        ck_assert_ptr_null (smm_asset_connect_token ("https://example.org", invalid[i]));
+        check_token_rejected ("https://example.org", invalid[i], SMM_CONNECTION_AUTHENTICATION_FAILURE,
+                              "printable ASCII");
+    }
+    const char *insecure[] = { "http://example.org", "http://localhost", "http://[::1]" };
+    for (size_t i = 0; i < sizeof (insecure) / sizeof (insecure[0]); ++i)
+    {
+        check_token_rejected (insecure[i], "secret", SMM_CONNECTION_HOST_INVALID, "requires an https host");
+    }
+    const char *malformed[] = { "", "example.org", "ftp://example.org", "https://user@example.org" };
+    for (size_t i = 0; i < sizeof (malformed) / sizeof (malformed[0]); ++i)
+    {
+        check_token_rejected (malformed[i], "secret", SMM_CONNECTION_HOST_INVALID, "invalid host URL");
     }
     ck_assert_ptr_null (smm_asset_connect_token (NULL, "secret"));
-    ck_assert_ptr_null (smm_asset_connect_token ("http://example.org", "secret"));
-    ck_assert_ptr_null (smm_asset_connect_token ("https://user@example.org", "secret"));
+    ck_assert_ptr_null (smm_asset_connect_token ("https://example.org", NULL));
     smm_connection conn = smm_asset_connect_token ("https://example.org", "secret");
     ck_assert_ptr_nonnull (conn);
     ck_assert_int_eq (smm_asset_connection_get_state (conn), SMM_CONNECTION_NEW);
@@ -3137,6 +3193,7 @@ smm_suite (void)
 
     tc_conn = tcase_create ("Connection");
     tcase_add_test (tc_conn, test_token_validation);
+    tcase_add_test (tc_conn, test_token_rejected_sends_nothing);
     tcase_add_test (tc_conn, test_token_get);
     tcase_add_test (tc_conn, test_token_redirect);
     tcase_add_loop_test (tc_conn, test_token_proxy, 0, 2);
